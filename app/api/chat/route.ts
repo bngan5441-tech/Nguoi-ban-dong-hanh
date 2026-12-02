@@ -1,5 +1,3 @@
-
-import OpenAI from "openai";
 import { NextResponse } from "next/server";
 
 const SYSTEM_PROMPT = `
@@ -54,7 +52,7 @@ Hãy luôn trả lời bằng tiếng Việt, trừ khi người dùng yêu cầ
 
 export async function POST(request: Request) {
   try {
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
       return NextResponse.json(
@@ -81,8 +79,8 @@ export async function POST(request: Request) {
       )
       .slice(-20)
       .map((message: { role: "user" | "assistant"; content: string }) => ({
-        role: message.role,
-        content: message.content.slice(0, 4000)
+        role: message.role === "assistant" ? "model" : "user",
+        parts: [{ text: message.content.slice(0, 4000) }]
       }));
 
     if (safeMessages.length === 0) {
@@ -92,23 +90,38 @@ export async function POST(request: Request) {
       );
     }
 
-    const openai = new OpenAI({ apiKey });
+    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const url = `https://googleapis.com{model}:generateContent?key=${apiKey}`;
 
-    const completion = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-      messages: [
-        {
-          role: "system",
-          content: SYSTEM_PROMPT
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: SYSTEM_PROMPT }]
         },
-        ...safeMessages
-      ],
-      temperature: 0.7,
-      max_tokens: 350
+        contents: safeMessages,
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 350
+        }
+      })
     });
 
+    if (!response.ok) {
+      const errorData = await response.text();
+      console.error("Gemini API error:", response.status, errorData);
+      return NextResponse.json(
+        { error: "Đã xảy ra lỗi. Cậu thử gửi lại sau nhé." },
+        { status: 500 }
+      );
+    }
+
+    const data = await response.json();
     const reply =
-      completion.choices[0]?.message?.content?.trim() ||
+      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
       "Mình đang lắng nghe. Cậu có thể chia sẻ thêm một chút được không?";
 
     return NextResponse.json({ reply });
@@ -121,3 +134,4 @@ export async function POST(request: Request) {
     );
   }
 }
+
